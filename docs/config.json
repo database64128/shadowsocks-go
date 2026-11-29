@@ -19,6 +19,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -62,6 +63,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -81,6 +83,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -100,6 +103,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -119,6 +123,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -207,6 +212,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -241,6 +247,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -266,6 +273,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -278,18 +286,7 @@
                         "password": "password"
                     }
                 ],
-                "enableBasicAuth": true,
-                "enableTLS": true,
-                "requireAndVerifyClientCert": true,
-                "certList": "example.com",
-                "clientCAs": "my-root-ca",
-                "encryptedClientHelloKeys": [
-                    {
-                        "config": "AD7+DQA65wAgACA8wVN2BtscOl3vQheUzHeIkVmKIiydUhDCliA4iyQRCwAEAAEAAQALZXhhbXBsZS5jb20AAA==",
-                        "privateKey": "MC4CAQAwBQYDK2VuBCIEICjd4yGRdsoP9gU7YT7My8DHx1Tjme8GYDXrOMCi8v1V",
-                        "sendAsRetry": true
-                    }
-                ]
+                "enableBasicAuth": true
             }
         },
         {
@@ -388,6 +385,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -419,6 +417,7 @@
                     "owner": "http",
                     "group": "http",
                     "mode": "0660",
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -447,6 +446,7 @@
                     "multipath": false,
                     "deferAcceptSecs": 0,
                     "userTimeoutMsecs": 0,
+                    "tlsServer": "",
                     "disableInitialPayloadWait": false,
                     "initialPayloadWaitTimeout": "250ms",
                     "initialPayloadWaitBufferSize": 1440
@@ -900,17 +900,7 @@
                 "fastOpenBacklog": 0,
                 "deferAcceptSecs": 0,
                 "userTimeoutMsecs": 0,
-                "enableTLS": true,
-                "requireAndVerifyClientCert": true,
-                "certList": "example.com",
-                "clientCAs": "my-root-ca",
-                "encryptedClientHelloKeys": [
-                    {
-                        "config": "AD7+DQA65wAgACA8wVN2BtscOl3vQheUzHeIkVmKIiydUhDCliA4iyQRCwAEAAEAAQALZXhhbXBsZS5jb20AAA==",
-                        "privateKey": "MC4CAQAwBQYDK2VuBCIEICjd4yGRdsoP9gU7YT7My8DHx1Tjme8GYDXrOMCi8v1V",
-                        "sendAsRetry": true
-                    }
-                ]
+                "tlsServer": "example.com"
             }
         ]
     },
@@ -921,7 +911,7 @@
         "noTime": false,
         "addSource": false
     },
-    "certs": {
+    "tls": {
         "certLists": [
             {
                 "name": "example.com",
@@ -949,6 +939,21 @@
                 "certPaths": [
                     "/etc/shadowsocks-go/my-root-ca.pem"
                 ]
+            }
+        ],
+        "servers": [
+            {
+                "name": "example.com",
+                "certList": "example.com",
+                "clientCAs": "my-root-ca",
+                "encryptedClientHelloKeys": [
+                    {
+                        "config": "AD7+DQA65wAgACA8wVN2BtscOl3vQheUzHeIkVmKIiydUhDCliA4iyQRCwAEAAEAAQALZXhhbXBsZS5jb20AAA==",
+                        "privateKey": "MC4CAQAwBQYDK2VuBCIEICjd4yGRdsoP9gU7YT7My8DHx1Tjme8GYDXrOMCi8v1V",
+                        "sendAsRetry": true
+                    }
+                ],
+                "requireAndVerifyClientCert": true
             }
         ]
     }

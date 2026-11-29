@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/database64128/shadowsocks-go/ssnone"
 	"github.com/database64128/shadowsocks-go/stats"
 	"github.com/database64128/shadowsocks-go/tlscerts"
+	"github.com/database64128/shadowsocks-go/tlsproxy"
 	"github.com/database64128/shadowsocks-go/tslog"
 	"github.com/database64128/shadowsocks-go/zerocopy"
 )
@@ -184,6 +186,14 @@ func (cfg *UnixDomainSocketPermissionsConfig) Build() (conn.UnixDomainSocketPerm
 	return perms, nil
 }
 
+// TLSListenerConfig configures TLS settings for a listener.
+type TLSListenerConfig struct {
+	// TLSServer specifies the name of the TLS server configuration to use.
+	//
+	// If empty, TLS is not enabled.
+	TLSServer string `json:"tlsServer,omitzero"`
+}
+
 // InitialPayloadWaitConfig configures how a stream relay service handles the initial payload from an accepted connection.
 type InitialPayloadWaitConfig struct {
 	// DisableInitialPayloadWait disables the brief wait for initial payload.
@@ -232,11 +242,19 @@ type RelayTCPListenerConfig struct {
 	ListenerConfig
 	IPListenerConfig
 	TCPListenerConfig
+	TLSListenerConfig
 	InitialPayloadWaitConfig
 }
 
 // Configure returns a TCP listener configuration.
-func (lnc *RelayTCPListenerConfig) Configure(listenConfigCache conn.TCPListenConfigCache, transparent, serverNativeInitialPayload bool) (streamRelayTCPListener, error) {
+func (lnc *RelayTCPListenerConfig) Configure(
+	server netio.StreamServer,
+	tlsConfigByName map[string]*tls.Config,
+	tlsServer string,
+	listenConfigCache conn.TCPListenConfigCache,
+	transparent bool,
+	serverNativeInitialPayload bool,
+) (streamRelayTCPListener, error) {
 	switch lnc.Network {
 	case "tcp", "tcp4", "tcp6":
 	default:
@@ -248,12 +266,21 @@ func (lnc *RelayTCPListenerConfig) Configure(listenConfigCache conn.TCPListenCon
 		return streamRelayTCPListener{}, err
 	}
 
+	if tlsServer != "" {
+		tlsConfig, ok := tlsConfigByName[tlsServer]
+		if !ok {
+			return streamRelayTCPListener{}, fmt.Errorf("TLS server %q not found", tlsServer)
+		}
+		server = tlsproxy.NewProxyServer(server, tlsConfig)
+	}
+
 	ipwCfg, err := lnc.InitialPayloadWaitConfig.Configure(serverNativeInitialPayload)
 	if err != nil {
 		return streamRelayTCPListener{}, err
 	}
 
 	return streamRelayTCPListener{
+		server: server,
 		listenConfig: listenConfigCache.Get(conn.TCPListenSocketOptions{
 			SendBufferSize:      sndBufSize,
 			ReceiveBufferSize:   rcvBufSize,
@@ -280,12 +307,16 @@ func (lnc *RelayTCPListenerConfig) Configure(listenConfigCache conn.TCPListenCon
 type RelayUnixListenerConfig struct {
 	ListenerConfig
 	UnixDomainSocketPermissionsConfig
+	TLSListenerConfig
 	InitialPayloadWaitConfig
 }
 
 // Configure applies the configuration.
 func (cfg *RelayUnixListenerConfig) Configure(
 	lnc *streamRelayUnixListener,
+	server netio.StreamServer,
+	tlsConfigByName map[string]*tls.Config,
+	tlsServer string,
 	socketConfigCache conn.UnixDomainSocketConfigCache,
 	serverNativeInitialPayload bool,
 ) error {
@@ -305,12 +336,21 @@ func (cfg *RelayUnixListenerConfig) Configure(
 		return err
 	}
 
+	if tlsServer != "" {
+		tlsConfig, ok := tlsConfigByName[tlsServer]
+		if !ok {
+			return fmt.Errorf("TLS server %q not found", tlsServer)
+		}
+		server = tlsproxy.NewProxyServer(server, tlsConfig)
+	}
+
 	ipwCfg, err := cfg.InitialPayloadWaitConfig.Configure(serverNativeInitialPayload)
 	if err != nil {
 		return err
 	}
 
 	*lnc = streamRelayUnixListener{
+		server: server,
 		listenConfig: socketConfigCache.Get(conn.UnixDomainSocketOptions{
 			SendBufferSize:    sndBufSize,
 			ReceiveBufferSize: rcvBufSize,
@@ -508,6 +548,7 @@ type ServerConfig struct {
 	UnsafeResponseStreamPrefix []byte `json:"unsafeResponseStreamPrefix,omitzero"`
 
 	tlsCertStore                *tlscerts.Store
+	tlsConfigByName             map[string]*tls.Config
 	tcpListenConfigCache        conn.TCPListenConfigCache
 	udpSocketConfigCache        conn.UDPSocketConfigCache
 	unixDomainSocketConfigCache conn.UnixDomainSocketConfigCache
@@ -518,7 +559,7 @@ type ServerConfig struct {
 }
 
 // Initialize initializes the server configuration.
-func (sc *ServerConfig) Initialize(tlsCertStore *tlscerts.Store, tcpListenConfigCache conn.TCPListenConfigCache, udpSocketConfigCache conn.UDPSocketConfigCache, unixDomainSocketConfigCache conn.UnixDomainSocketConfigCache, statsConfig stats.Config, router *router.Router, logger *tslog.Logger, index int) error {
+func (sc *ServerConfig) Initialize(tlsCertStore *tlscerts.Store, tlsConfigByName map[string]*tls.Config, tcpListenConfigCache conn.TCPListenConfigCache, udpSocketConfigCache conn.UDPSocketConfigCache, unixDomainSocketConfigCache conn.UnixDomainSocketConfigCache, statsConfig stats.Config, router *router.Router, logger *tslog.Logger, index int) error {
 	sc.tcpEnabled = sc.EnableTCP || len(sc.TCPListeners) > 0 || len(sc.UnixListeners) > 0
 	sc.udpEnabled = sc.EnableUDP || len(sc.UDPListeners) > 0
 
@@ -584,6 +625,7 @@ func (sc *ServerConfig) Initialize(tlsCertStore *tlscerts.Store, tcpListenConfig
 	}
 
 	sc.tlsCertStore = tlsCertStore
+	sc.tlsConfigByName = tlsConfigByName
 	sc.tcpListenConfigCache = tcpListenConfigCache
 	sc.udpSocketConfigCache = udpSocketConfigCache
 	sc.unixDomainSocketConfigCache = unixDomainSocketConfigCache
@@ -597,9 +639,10 @@ func (sc *ServerConfig) Initialize(tlsCertStore *tlscerts.Store, tcpListenConfig
 // TCPRelay creates a TCP relay service from the ServerConfig.
 func (sc *ServerConfig) TCPRelay() (*TCPRelay, error) {
 	var (
-		server              netio.StreamServer
-		err                 error
-		listenerTransparent bool
+		server                netio.StreamServer
+		err                   error
+		listenerTransparent   bool
+		migratedTLSServerName string
 	)
 
 	switch sc.Protocol {
@@ -647,9 +690,7 @@ func (sc *ServerConfig) TCPRelay() (*TCPRelay, error) {
 
 	case "http":
 		hpsc := httpproxy.ServerConfig{
-			EnableBasicAuth:            sc.HTTP.EnableBasicAuth,
-			EnableTLS:                  sc.HTTP.EnableTLS,
-			RequireAndVerifyClientCert: sc.HTTP.RequireAndVerifyClientCert,
+			EnableBasicAuth: sc.HTTP.EnableBasicAuth,
 		}
 
 		if cfgUsers := sc.HTTP.Users; cfgUsers != nil {
@@ -663,32 +704,15 @@ func (sc *ServerConfig) TCPRelay() (*TCPRelay, error) {
 			hpsc.Users = users
 		}
 
-		if sc.HTTP.CertList != "" {
-			certList, ok := sc.tlsCertStore.GetCertList(sc.HTTP.CertList)
-			if !ok {
-				return nil, fmt.Errorf("certificate list %q not found", sc.HTTP.CertList)
+		if sc.HTTP.EnableTLS {
+			migratedTLSServerName = rand.Text()
+			tlsServerCfg := sc.HTTP.tlsServerConfig(migratedTLSServerName)
+			tlsConfig, err := tlsServerCfg.NewTLSConfig(sc.tlsCertStore)
+			if err != nil {
+				return nil, err
 			}
-			hpsc.Certificates, hpsc.GetCertificate = certList.GetCertificateFunc()
-		}
-
-		if sc.HTTP.ClientCAs != "" {
-			pool, ok := sc.tlsCertStore.GetX509CertPool(sc.HTTP.ClientCAs)
-			if !ok {
-				return nil, fmt.Errorf("client CA X.509 certificate pool %q not found", sc.HTTP.ClientCAs)
-			}
-			hpsc.ClientCAs = pool
-		}
-
-		if cfgECHKeys := sc.HTTP.EncryptedClientHelloKeys; cfgECHKeys != nil {
-			tlsECHKeys := make([]tls.EncryptedClientHelloKey, len(cfgECHKeys))
-			for i, key := range cfgECHKeys {
-				tlsECHKeys[i] = tls.EncryptedClientHelloKey{
-					Config:      key.Config,
-					PrivateKey:  key.PrivateKey,
-					SendAsRetry: key.SendAsRetry,
-				}
-			}
-			hpsc.EncryptedClientHelloKeys = tlsECHKeys
+			sc.tlsConfigByName[migratedTLSServerName] = tlsConfig
+			sc.logger.Warn("`servers.http.enableTLS` is obsolete and will be removed in a future release; run `config -format` to automatically migrate to `tlsServer` in listeners")
 		}
 
 		server, err = hpsc.NewProxyServer()
@@ -716,22 +740,35 @@ func (sc *ServerConfig) TCPRelay() (*TCPRelay, error) {
 
 	serverInfo := server.StreamServerInfo()
 
-	tcpListeners := make([]streamRelayTCPListener, len(sc.TCPListeners))
+	cfgTCPListeners := sc.TCPListeners
+	tcpListeners := make([]streamRelayTCPListener, len(cfgTCPListeners))
 	for i := range tcpListeners {
-		tcpListeners[i], err = sc.TCPListeners[i].Configure(sc.tcpListenConfigCache, listenerTransparent, serverInfo.NativeInitialPayload)
+		lnc := &cfgTCPListeners[i]
+		tlsServer := lnc.TLSServer
+		if tlsServer == "" && migratedTLSServerName != "" {
+			tlsServer = migratedTLSServerName
+		}
+		tcpListener, err := lnc.Configure(server, sc.tlsConfigByName, tlsServer, sc.tcpListenConfigCache, listenerTransparent, serverInfo.NativeInitialPayload)
 		if err != nil {
 			return nil, err
 		}
+		tcpListeners[i] = tcpListener
 	}
 
-	unixListeners := make([]streamRelayUnixListener, len(sc.UnixListeners))
+	cfgUnixListeners := sc.UnixListeners
+	unixListeners := make([]streamRelayUnixListener, len(cfgUnixListeners))
 	for i := range unixListeners {
-		if err := sc.UnixListeners[i].Configure(&unixListeners[i], sc.unixDomainSocketConfigCache, serverInfo.NativeInitialPayload); err != nil {
+		lnc := &cfgUnixListeners[i]
+		tlsServer := lnc.TLSServer
+		if tlsServer == "" && migratedTLSServerName != "" {
+			tlsServer = migratedTLSServerName
+		}
+		if err := lnc.Configure(&unixListeners[i], server, sc.tlsConfigByName, tlsServer, sc.unixDomainSocketConfigCache, serverInfo.NativeInitialPayload); err != nil {
 			return nil, err
 		}
 	}
 
-	return NewTCPRelay(sc.index, sc.Name, tcpListeners, unixListeners, server, sc.collector, sc.router, sc.logger), nil
+	return NewTCPRelay(sc.index, sc.Name, tcpListeners, unixListeners, sc.collector, sc.router, sc.logger), nil
 }
 
 // UDPRelay creates a UDP relay service from the ServerConfig.
@@ -887,7 +924,7 @@ type HTTPProxyServerConfig struct {
 	// EnableBasicAuth controls whether to enable HTTP Basic Authentication.
 	EnableBasicAuth bool `json:"enableBasicAuth,omitzero"`
 
-	TLSServerConfig
+	LegacyTLSServerConfig
 }
 
 // Validate validates the configuration.
@@ -904,8 +941,8 @@ type UserInfo struct {
 	Password string `json:"password"`
 }
 
-// TLSServerConfig is the TLS server-side configuration.
-type TLSServerConfig struct {
+// LegacyTLSServerConfig is the old per-listener TLS server-side configuration.
+type LegacyTLSServerConfig struct {
 	// EnableTLS controls whether to enable TLS.
 	EnableTLS bool `json:"enableTLS,omitzero"`
 
@@ -922,6 +959,16 @@ type TLSServerConfig struct {
 
 	// EncryptedClientHelloKeys are the ECH keys to use when a client attempts ECH.
 	EncryptedClientHelloKeys []EncryptedClientHelloKey `json:"encryptedClientHelloKeys,omitzero"`
+}
+
+func (cfg *LegacyTLSServerConfig) tlsServerConfig(name string) TLSServerConfig {
+	return TLSServerConfig{
+		Name:                       name,
+		CertList:                   cfg.CertList,
+		ClientCAs:                  cfg.ClientCAs,
+		EncryptedClientHelloKeys:   cfg.EncryptedClientHelloKeys,
+		RequireAndVerifyClientCert: cfg.RequireAndVerifyClientCert,
+	}
 }
 
 // EncryptedClientHelloKey is [tls.EncryptedClientHelloKey] for JSON serialization.

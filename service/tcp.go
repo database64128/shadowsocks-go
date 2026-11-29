@@ -33,6 +33,7 @@ type streamRelayInitialPayloadWaitConfig struct {
 // streamRelayTCPListener is the configuration for a stream relay TCP listener.
 type streamRelayTCPListener struct {
 	logger                   *tslog.Logger
+	server                   netio.StreamServer
 	listener                 *net.TCPListener
 	listenConfig             conn.TCPListenConfig
 	network                  string
@@ -43,6 +44,7 @@ type streamRelayTCPListener struct {
 // streamRelayUnixListener is the configuration for a stream relay Unix domain socket listener.
 type streamRelayUnixListener struct {
 	logger                   *tslog.Logger
+	server                   netio.StreamServer
 	listener                 *net.UnixListener
 	listenConfig             conn.UnixDomainSocketConfig
 	network                  string
@@ -63,7 +65,6 @@ type TCPRelay struct {
 	tcpListeners  []streamRelayTCPListener
 	unixListeners []streamRelayUnixListener
 	acceptWg      sync.WaitGroup
-	server        netio.StreamServer
 	collector     stats.Collector
 	router        *router.Router
 	logger        *tslog.Logger
@@ -74,7 +75,6 @@ func NewTCPRelay(
 	serverName string,
 	tcpListeners []streamRelayTCPListener,
 	unixListeners []streamRelayUnixListener,
-	server netio.StreamServer,
 	collector stats.Collector,
 	router *router.Router,
 	logger *tslog.Logger,
@@ -84,7 +84,6 @@ func NewTCPRelay(
 		serverName:    serverName,
 		tcpListeners:  tcpListeners,
 		unixListeners: unixListeners,
-		server:        server,
 		collector:     collector,
 		router:        router,
 		logger:        logger,
@@ -127,7 +126,7 @@ func (s *TCPRelay) Start(ctx context.Context) error {
 					continue
 				}
 
-				go s.handleConn(ctx, lnc.logger, lnc.initialPayloadWaitConfig, clientConn)
+				go s.handleConn(ctx, lnc.logger, lnc.server, lnc.initialPayloadWaitConfig, clientConn)
 			}
 		})
 
@@ -161,7 +160,7 @@ func (s *TCPRelay) Start(ctx context.Context) error {
 					continue
 				}
 
-				go s.handleConn(ctx, lnc.logger, lnc.initialPayloadWaitConfig, clientConn)
+				go s.handleConn(ctx, lnc.logger, lnc.server, lnc.initialPayloadWaitConfig, clientConn)
 			}
 		})
 
@@ -175,6 +174,7 @@ func (s *TCPRelay) Start(ctx context.Context) error {
 func (s *TCPRelay) handleConn(
 	ctx context.Context,
 	logger *tslog.Logger,
+	server netio.StreamServer,
 	ipwCfg streamRelayInitialPayloadWaitConfig,
 	acceptedConn netio.Conn,
 ) {
@@ -205,7 +205,7 @@ func (s *TCPRelay) handleConn(
 	)
 
 	// Handshake.
-	req, err := s.server.HandleStream(acceptedConn, logger)
+	req, err := server.HandleStream(acceptedConn, logger)
 	if err != nil {
 		if err == netio.ErrHandleStreamDone {
 			logger.Debug("Handled stream connection without bidirectional copy")

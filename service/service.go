@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -53,20 +55,25 @@ type Config struct {
 	// Log is the configuration for the logger.
 	Log tslog.Config `json:"log,omitzero"`
 
-	// TLSCerts is the configuration for the TLS certificate store.
+	// TLSCerts is deprecated; use TLS instead.
 	TLSCerts tlscerts.Config `json:"certs,omitzero"`
+
+	// TLS is the configuration for TLS (Transport Layer Security).
+	TLS TLSConfig `json:"tls,omitzero"`
 }
 
 // ConfigMergeState keeps track of the merged state across multiple [Config] instances.
 type ConfigMergeState struct {
-	servers      []ServerConfig
-	clients      []ClientConfig
-	clientGroups []clientgroup.Config
-	dns          []dns.ResolverConfig
-	domainSets   []domainset.Config
-	prefixSets   []prefixset.Config
-	router       router.ConfigMergeState
-	tlsCerts     tlscerts.ConfigMergeState
+	servers        []ServerConfig
+	clients        []ClientConfig
+	clientGroups   []clientgroup.Config
+	dns            []dns.ResolverConfig
+	domainSets     []domainset.Config
+	prefixSets     []prefixset.Config
+	router         router.ConfigMergeState
+	legacyTLSCerts tlscerts.ConfigMergeState
+	tlsCerts       tlscerts.ConfigMergeState
+	tlsServers     []TLSServerConfig
 }
 
 // Update adds cfg to the merged state and prepares cfg for the next unmarshaling operation.
@@ -126,7 +133,17 @@ func (s *ConfigMergeState) Update(cfg *Config) {
 	}
 
 	s.router.Update(&cfg.Router)
-	s.tlsCerts.Update(&cfg.TLSCerts)
+	s.legacyTLSCerts.Update(&cfg.TLSCerts)
+	s.tlsCerts.Update(&cfg.TLS.Config)
+
+	if len(cfg.TLS.Servers) > 0 {
+		if len(s.tlsServers) > 0 {
+			s.tlsServers = append(s.tlsServers, cfg.TLS.Servers...)
+		} else {
+			s.tlsServers = cfg.TLS.Servers
+		}
+		cfg.TLS.Servers = s.tlsServers[len(s.tlsServers):]
+	}
 }
 
 // Finalize applies the merged state to cfg.
@@ -180,12 +197,26 @@ func (s *ConfigMergeState) Finalize(cfg *Config) {
 	}
 
 	s.router.Finalize(&cfg.Router)
-	s.tlsCerts.Finalize(&cfg.TLSCerts)
+	s.legacyTLSCerts.Finalize(&cfg.TLSCerts)
+	s.tlsCerts.Finalize(&cfg.TLS.Config)
+
+	if len(s.tlsServers) > 0 {
+		if len(cfg.TLS.Servers) > 0 {
+			cfg.TLS.Servers = append(s.tlsServers, cfg.TLS.Servers...)
+		} else {
+			cfg.TLS.Servers = s.tlsServers
+		}
+	}
 }
 
 // Migrate migrates deprecated fields to their new equivalents
 // and removes obsolete fields from the configuration.
 func (cfg *Config) Migrate() {
+	cfgTLSServerNameSet := make(map[string]struct{}, len(cfg.TLS.Servers))
+	for _, cfgTLSServer := range cfg.TLS.Servers {
+		cfgTLSServerNameSet[cfgTLSServer.Name] = struct{}{}
+	}
+
 	cfgServers := cfg.Servers
 	for i := range cfgServers {
 		sc := &cfgServers[i]
@@ -229,6 +260,27 @@ func (cfg *Config) Migrate() {
 		sc.UDPRelayBatchSize = 0
 		sc.UDPServerRecvBatchSize = 0
 		sc.UDPSendChannelCapacity = 0
+
+		if sc.HTTP.EnableTLS {
+			name := migratedNameForLegacyTLSServerConfig(&sc.HTTP.LegacyTLSServerConfig, cfgTLSServerNameSet, "http")
+			cfgTLSServerNameSet[name] = struct{}{}
+			cfg.TLS.Servers = append(cfg.TLS.Servers, sc.HTTP.tlsServerConfig(name))
+			tcpListeners := sc.TCPListeners
+			for i := range tcpListeners {
+				lnc := &tcpListeners[i]
+				if lnc.TLSServer == "" {
+					lnc.TLSServer = name
+				}
+			}
+			unixListeners := sc.UnixListeners
+			for i := range unixListeners {
+				lnc := &unixListeners[i]
+				if lnc.TLSServer == "" {
+					lnc.TLSServer = name
+				}
+			}
+			sc.HTTP.LegacyTLSServerConfig = LegacyTLSServerConfig{}
+		}
 	}
 
 	cfgClients := cfg.Clients
@@ -265,6 +317,65 @@ func (cfg *Config) Migrate() {
 		}
 		cfg.Router.PrefixSets = nil
 	}
+
+	cfgAPIListeners := cfg.API.Listeners
+	for i := range cfgAPIListeners {
+		lnc := &cfgAPIListeners[i]
+		if !lnc.EnableTLS {
+			continue
+		}
+		if lnc.TLSServer != "" {
+			lnc.LegacyTLSServerConfig = LegacyTLSServerConfig{}
+			continue
+		}
+
+		name := migratedNameForLegacyTLSServerConfig(&lnc.LegacyTLSServerConfig, cfgTLSServerNameSet, "api")
+		cfgTLSServerNameSet[name] = struct{}{}
+		cfg.TLS.Servers = append(cfg.TLS.Servers, lnc.tlsServerConfig(name))
+		lnc.TLSServer = name
+		lnc.LegacyTLSServerConfig = LegacyTLSServerConfig{}
+	}
+
+	if len(cfg.TLSCerts.CertLists) > 0 {
+		if len(cfg.TLS.CertLists) > 0 {
+			cfg.TLS.CertLists = append(cfg.TLS.CertLists, cfg.TLSCerts.CertLists...)
+		} else {
+			cfg.TLS.CertLists = cfg.TLSCerts.CertLists
+		}
+		cfg.TLSCerts.CertLists = nil
+	}
+
+	if len(cfg.TLSCerts.X509CertPools) > 0 {
+		if len(cfg.TLS.X509CertPools) > 0 {
+			cfg.TLS.X509CertPools = append(cfg.TLS.X509CertPools, cfg.TLSCerts.X509CertPools...)
+		} else {
+			cfg.TLS.X509CertPools = cfg.TLSCerts.X509CertPools
+		}
+		cfg.TLSCerts.X509CertPools = nil
+	}
+}
+
+func migratedNameForLegacyTLSServerConfig(cfg *LegacyTLSServerConfig, nameSet map[string]struct{}, prefix string) string {
+	name := cfg.CertList
+	if name != "" {
+		if _, ok := nameSet[name]; !ok {
+			return name
+		}
+	}
+
+	if cfg.ClientCAs != "" {
+		name += ":" + cfg.ClientCAs
+		if _, ok := nameSet[name]; !ok {
+			return name
+		}
+	}
+
+	name = prefix + ":" + name
+	if _, ok := nameSet[name]; !ok {
+		return name
+	}
+
+	return name + ":" + rand.Text()
 }
 
 // NewManager returns a new service manager.
@@ -343,9 +454,52 @@ func (cfg *Config) NewManager(logger *tslog.Logger) (*Manager, error) {
 		prefixSetByName[psc.Name] = prefixSet
 	}
 
-	tlsCertStore, err := cfg.TLSCerts.NewStore()
+	cfgTLSCertLists := cfg.TLS.CertLists
+	if len(cfg.TLSCerts.CertLists) > 0 {
+		if len(cfgTLSCertLists) > 0 {
+			cfgTLSCertLists = append(cfgTLSCertLists, cfg.TLSCerts.CertLists...)
+		} else {
+			cfgTLSCertLists = cfg.TLSCerts.CertLists
+		}
+		logger.Warn("`certs.certLists` is obsolete and will be removed in a future release; run `config -format` to automatically migrate to `tls.certLists`")
+	}
+
+	cfgTLSX509CertPools := cfg.TLS.X509CertPools
+	if len(cfg.TLSCerts.X509CertPools) > 0 {
+		if len(cfgTLSX509CertPools) > 0 {
+			cfgTLSX509CertPools = append(cfgTLSX509CertPools, cfg.TLSCerts.X509CertPools...)
+		} else {
+			cfgTLSX509CertPools = cfg.TLSCerts.X509CertPools
+		}
+		logger.Warn("`certs.x509CertPools` is obsolete and will be removed in a future release; run `config -format` to automatically migrate to `tls.x509CertPools`")
+	}
+
+	cfgTLSCerts := tlscerts.Config{
+		CertLists:     cfgTLSCertLists,
+		X509CertPools: cfgTLSX509CertPools,
+	}
+	tlsCertStore, err := cfgTLSCerts.NewStore()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create TLS certificate store: %w", err)
+	}
+
+	cfgTLSServers := cfg.TLS.Servers
+	serverTLSConfigByName := make(map[string]*tls.Config, len(cfgTLSServers))
+	serverTLSConfigIndexByName := make(map[string]int, len(cfgTLSServers))
+
+	for i := range cfgTLSServers {
+		cfgTLSServer := &cfgTLSServers[i]
+
+		if dupIndex, ok := serverTLSConfigIndexByName[cfgTLSServer.Name]; ok {
+			return nil, fmt.Errorf("duplicate TLS server config name: %q (index %d and %d)", cfgTLSServer.Name, dupIndex, i)
+		}
+		serverTLSConfigIndexByName[cfgTLSServer.Name] = i
+
+		tlsConfig, err := cfgTLSServer.NewTLSConfig(tlsCertStore)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create TLS server config %q: %w", cfgTLSServer.Name, err)
+		}
+		serverTLSConfigByName[cfgTLSServer.Name] = tlsConfig
 	}
 
 	tcpListenConfigCache := conn.NewTCPListenConfigCache()
@@ -449,7 +603,7 @@ func (cfg *Config) NewManager(logger *tslog.Logger) (*Manager, error) {
 	for i := range cfgServers {
 		serverConfig := &cfgServers[i]
 
-		if err := serverConfig.Initialize(tlsCertStore, tcpListenConfigCache, udpSocketConfigCache, unixDomainSocketConfigCache, statsConfig, router, logger, i); err != nil {
+		if err := serverConfig.Initialize(tlsCertStore, serverTLSConfigByName, tcpListenConfigCache, udpSocketConfigCache, unixDomainSocketConfigCache, statsConfig, router, logger, i); err != nil {
 			return nil, fmt.Errorf("failed to initialize server %q: %w", serverConfig.Name, err)
 		}
 
@@ -477,7 +631,7 @@ func (cfg *Config) NewManager(logger *tslog.Logger) (*Manager, error) {
 	services = credmgr.AppendService(services)
 
 	if cfg.API.Enabled {
-		apiServer, err := cfg.API.NewServer(logger, tcpListenConfigCache, tlsCertStore, serverByName, serverNames)
+		apiServer, err := cfg.API.NewServer(logger, tcpListenConfigCache, tlsCertStore, serverTLSConfigByName, serverByName, serverNames)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create API server: %w", err)
 		}

@@ -53,7 +53,8 @@ type APIListenerConfig struct {
 	ListenerConfig
 	IPListenerConfig
 	TCPListenerConfig
-	TLSServerConfig
+	TLSListenerConfig
+	LegacyTLSServerConfig
 }
 
 // NewServer returns a new API server.
@@ -61,6 +62,7 @@ func (cfg *APIConfig) NewServer(
 	logger *tslog.Logger,
 	tcpListenConfigCache conn.TCPListenConfigCache,
 	tlsCertStore *tlscerts.Store,
+	tlsConfigByName map[string]*tls.Config,
 	serverByName map[string]ssm.Server,
 	serverNames []string,
 ) (*api.Server, error) {
@@ -74,7 +76,17 @@ func (cfg *APIConfig) NewServer(
 		lnc := &cfgListeners[i]
 
 		var tlsConfig *tls.Config
-		if lnc.EnableTLS {
+		switch {
+		case lnc.TLSServer != "":
+			var ok bool
+			tlsConfig, ok = tlsConfigByName[lnc.TLSServer]
+			if !ok {
+				return nil, fmt.Errorf("TLS server %q not found", lnc.TLSServer)
+			}
+
+		case lnc.EnableTLS:
+			logger.Warn("`api.listeners.enableTLS` is obsolete and will be removed in a future release; run `config -format` to automatically migrate to `api.listeners.tlsServer`")
+
 			tlsConfig = &tls.Config{}
 
 			if lnc.CertList != "" {
