@@ -8,9 +8,9 @@ require (
 	github.com/gaissmai/bart v0.30.0
 	github.com/lmittmann/tint v1.2.1
 	github.com/oschwald/geoip2-golang/v2 v2.5.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/term v0.48.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	lukechampine.com/blake3 v1.5.3
 )
 
