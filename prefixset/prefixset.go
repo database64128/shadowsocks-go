@@ -100,7 +100,7 @@ type Config struct {
 }
 
 // LoadPrefixSet loads the prefix set from the file.
-func (cfg Config) LoadPrefixSet() (*PrefixSet, error) {
+func (cfg Config) LoadPrefixSet() (PrefixSetSource, error) {
 	var (
 		unmarshalRead func(io.Reader, *bart.Lite) error
 		unmarshal     func(string, *bart.Lite) error
@@ -115,37 +115,40 @@ func (cfg Config) LoadPrefixSet() (*PrefixSet, error) {
 			return UnmarshalReadBinary(strings.NewReader(data), s)
 		}
 	default:
-		return nil, fmt.Errorf("unknown file type: %q", cfg.Type)
+		return PrefixSetSource{}, fmt.Errorf("unknown file type: %q", cfg.Type)
 	}
 
-	var s PrefixSet
+	var s bart.Lite
 	switch cfg.Loader {
 	case "bufio", "":
 		f, err := os.Open(cfg.Path)
 		if err != nil {
-			return nil, err
+			return PrefixSetSource{}, err
 		}
 		defer f.Close()
 
-		if err := unmarshalRead(f, &s.Lite); err != nil {
-			return nil, err
+		if err := unmarshalRead(f, &s); err != nil {
+			return PrefixSetSource{}, err
 		}
 
 	case "mmap":
 		data, close, err := mmap.ReadFile[string](cfg.Path)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read prefix set file: %w", err)
+			return PrefixSetSource{}, fmt.Errorf("failed to read prefix set file: %w", err)
 		}
 		defer close()
 
-		if err := unmarshal(data, &s.Lite); err != nil {
-			return nil, err
+		if err := unmarshal(data, &s); err != nil {
+			return PrefixSetSource{}, err
 		}
 
 	default:
-		return nil, fmt.Errorf("invalid loader: %q", cfg.Loader)
+		return PrefixSetSource{}, fmt.Errorf("invalid loader: %q", cfg.Loader)
 	}
-	return &s, nil
+	return PrefixSetSource{
+		lite:   &s,
+		frozen: FromBartLite(&s),
+	}, nil
 }
 
 // FromPrefixesAndPrefixSetNames returns a prefix set assembled from
@@ -153,17 +156,17 @@ func (cfg Config) LoadPrefixSet() (*PrefixSet, error) {
 func FromPrefixesAndPrefixSetNames(
 	prefixes []netip.Prefix,
 	names []string,
-	prefixSetByName map[string]*PrefixSet,
+	prefixSetByName map[string]PrefixSetSource,
 ) (*PrefixSet, error) {
 	if len(prefixes) == 0 && len(names) == 1 {
 		s, ok := prefixSetByName[names[0]]
 		if !ok {
 			return nil, fmt.Errorf("prefix set not found: %q", names[0])
 		}
-		return s, nil
+		return s.PrefixSet(), nil
 	}
 
-	var s PrefixSet
+	var s bart.Lite
 
 	for _, prefix := range prefixes {
 		s.Insert(prefix)
@@ -174,18 +177,32 @@ func FromPrefixesAndPrefixSetNames(
 		if !ok {
 			return nil, fmt.Errorf("prefix set not found: %q", name)
 		}
-		s.Union(&o.Lite)
+		s.Union(o.lite)
 	}
 
-	return &s, nil
+	return FromBartLite(&s), nil
+}
+
+// PrefixSetSource joins a [*bart.Lite] with its [*bart.LiteFrozen] instance.
+type PrefixSetSource struct {
+	lite   *bart.Lite
+	frozen *PrefixSet
+}
+
+// PrefixSet returns the frozen prefix set.
+func (s PrefixSetSource) PrefixSet() *PrefixSet {
+	return s.frozen
 }
 
 // PrefixSet is an IP address prefix set.
-type PrefixSet struct {
-	bart.Lite
+type PrefixSet bart.LiteFrozen
+
+// FromBartLite returns lite frozen as a prefix set.
+func FromBartLite(lite *bart.Lite) *PrefixSet {
+	return (*PrefixSet)(lite.Freeze())
 }
 
-// Contains calls [bart.Lite.Contains] with ip unmapped and any zone identifier stripped.
+// Contains calls [bart.LiteFrozen.Contains] with ip unmapped and any zone identifier stripped.
 func (s *PrefixSet) Contains(ip netip.Addr) bool {
 	// Another day, another rabbit hole, oh well...
 	//
@@ -224,7 +241,7 @@ func (s *PrefixSet) Contains(ip netip.Addr) bool {
 	// Update: As of https://github.com/gaissmai/bart/pull/430,
 	// IPv6 zone stripping is now handled internally by bart.
 	// The original comment is preserved for historical context.
-	return s.Lite.Contains(ip.Unmap())
+	return (*bart.LiteFrozen)(s).Contains(ip.Unmap())
 }
 
 // TextLineError represents a text format deserialization error.

@@ -98,7 +98,7 @@ func (cfg *Config) Router(
 	udpClientMap map[string]zerocopy.UDPClient,
 	serverIndexByName map[string]int,
 	domainSetByName map[string]domainset.DomainSet,
-	prefixSetByName map[string]*prefixset.PrefixSet,
+	prefixSetByName map[string]prefixset.PrefixSetSource,
 ) (r *Router, err error) {
 	var defaultTCPClient netio.StreamClient
 	switch name := cfg.DefaultTCPClientName; {

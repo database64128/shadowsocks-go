@@ -146,7 +146,7 @@ func (rc *RouteConfig) NewRoute(
 	udpClientMap map[string]zerocopy.UDPClient,
 	serverIndexByName map[string]int,
 	domainSetMap map[string]domainset.DomainSet,
-	prefixSetMap map[string]*prefixset.PrefixSet,
+	prefixSetMap map[string]prefixset.PrefixSetSource,
 ) (Route, error) {
 	// Bad name.
 	switch rc.Name {

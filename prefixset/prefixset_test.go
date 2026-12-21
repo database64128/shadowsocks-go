@@ -148,8 +148,7 @@ func TestPrefixSet(t *testing.T) {
 }
 
 func TestPrefixSetContains(t *testing.T) {
-	var s prefixset.PrefixSet
-	s.Union(testPrefixSet)
+	s := prefixset.FromBartLite(testPrefixSet)
 
 	for _, cc := range testPrefixSetContainsCases {
 		if got := s.Contains(cc.addr); got != cc.want {
@@ -165,8 +164,8 @@ func TestPrefixSetContains(t *testing.T) {
 		{"IPv4MappedIPv6/WithZone", netip.AddrFrom16([16]byte{10: 0xff, 11: 0xff, 12: 169, 13: 254, 14: 169, 15: 254}).WithZone("eno1")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if s.Lite.Contains(c.ip) {
-				t.Errorf("s.Lite.Contains(%q) = true, want false", c.ip)
+			if (*bart.LiteFrozen)(s).Contains(c.ip) {
+				t.Errorf("(*bart.LiteFrozen)(s).Contains(%q) = true, want false", c.ip)
 			}
 			if !s.Contains(c.ip) {
 				t.Errorf("s.Contains(%q) = false, want true", c.ip)

@@ -296,7 +296,7 @@ func (c *ClientConfig) AddClient(
 	udpClientByName map[string]zerocopy.UDPClient,
 	tcpDialerCache conn.TCPDialerCache,
 	udpSocketConfigCache conn.UDPSocketConfigCache,
-	prefixSetByName map[string]*prefixset.PrefixSet,
+	prefixSetByName map[string]prefixset.PrefixSetSource,
 	tlsCertStore *tlscerts.Store,
 	logger *tslog.Logger,
 ) error {

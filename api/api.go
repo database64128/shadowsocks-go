@@ -23,6 +23,7 @@ import (
 	"github.com/database64128/shadowsocks-go/prefixset"
 	"github.com/database64128/shadowsocks-go/tlscerts"
 	"github.com/database64128/shadowsocks-go/tslog"
+	"github.com/gaissmai/bart"
 )
 
 // Config is the configuration for the HTTP API server.
@@ -202,10 +203,11 @@ func newRealIPMiddleware(logger *tslog.Logger, trustedProxies []netip.Prefix, re
 		}
 	}
 
-	var proxySet prefixset.PrefixSet
+	var l bart.Lite
 	for _, p := range trustedProxies {
-		proxySet.Insert(p)
+		l.Insert(p)
 	}
+	proxySet := prefixset.FromBartLite(&l)
 
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

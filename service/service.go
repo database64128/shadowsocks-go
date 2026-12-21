@@ -438,7 +438,7 @@ func (cfg *Config) NewManager(logger *tslog.Logger) (*Manager, error) {
 		logger.Warn("`router.prefixSets` is obsolete and will be removed in a future release; run `config -format` to automatically migrate to top-level `prefixSets`")
 	}
 
-	prefixSetByName := make(map[string]*prefixset.PrefixSet, len(cfgPrefixSets))
+	prefixSetByName := make(map[string]prefixset.PrefixSetSource, len(cfgPrefixSets))
 	prefixSetIndexByName := make(map[string]int, len(cfgPrefixSets))
 
 	for i, psc := range cfgPrefixSets {

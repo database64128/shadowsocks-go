@@ -13,6 +13,7 @@ import (
 	"github.com/database64128/shadowsocks-go/conn"
 	"github.com/database64128/shadowsocks-go/netio"
 	"github.com/database64128/shadowsocks-go/prefixset"
+	"github.com/gaissmai/bart"
 )
 
 func TestAddressFamilyPreferenceFilterIP(t *testing.T) {
@@ -685,11 +686,11 @@ func TestIPAllowDenyList(t *testing.T) {
 		{
 			name: "Allowlist",
 			newACL: func() netio.IPAllowDenyList {
-				var allowlist prefixset.PrefixSet
+				var allowlist bart.Lite
 				allowlist.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), 32))
 				allowlist.Insert(netip.PrefixFrom(netip.IPv6Loopback(), 128))
 				return netio.IPAllowDenyList{
-					Allowlist: &allowlist,
+					Allowlist: prefixset.FromBartLite(&allowlist),
 				}
 			},
 			checkIPs: []checkIP{
@@ -709,11 +710,11 @@ func TestIPAllowDenyList(t *testing.T) {
 		{
 			name: "Denylist",
 			newACL: func() netio.IPAllowDenyList {
-				var denylist prefixset.PrefixSet
+				var denylist bart.Lite
 				denylist.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), 32))
 				denylist.Insert(netip.PrefixFrom(netip.IPv6Loopback(), 128))
 				return netio.IPAllowDenyList{
-					Denylist: &denylist,
+					Denylist: prefixset.FromBartLite(&denylist),
 				}
 			},
 			checkIPs: []checkIP{
@@ -733,15 +734,15 @@ func TestIPAllowDenyList(t *testing.T) {
 		{
 			name: "Allowlist+Denylist",
 			newACL: func() netio.IPAllowDenyList {
-				var allowlist prefixset.PrefixSet
+				var allowlist bart.Lite
 				allowlist.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 0, 0, 0}), 8))
 				allowlist.Insert(netip.PrefixFrom(netip.IPv6Loopback(), 64))
-				var denylist prefixset.PrefixSet
+				var denylist bart.Lite
 				denylist.Insert(netip.PrefixFrom(netip.AddrFrom4([4]byte{127, 0, 0, 2}), 32))
 				denylist.Insert(netip.PrefixFrom(netip.IPv6Loopback().Next(), 128))
 				return netio.IPAllowDenyList{
-					Allowlist: &allowlist,
-					Denylist:  &denylist,
+					Allowlist: prefixset.FromBartLite(&allowlist),
+					Denylist:  prefixset.FromBartLite(&denylist),
 				}
 			},
 			checkIPs: []checkIP{
