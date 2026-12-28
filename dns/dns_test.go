@@ -17,28 +17,20 @@ import (
 
 func testResolver(t *testing.T, name string, serverAddrPort netip.AddrPort, tcpClient netio.StreamClient, udpClient zerocopy.UDPClient, logger *tslog.Logger) {
 	r := NewResolver(name, defaultCacheSize, serverAddrPort, tcpClient, udpClient, logger)
-	ctx := t.Context()
 
-	// Uncached lookup.
-	uncachedResult, err := r.Lookup(ctx, "example.com")
+	result, err := r.Lookup(t.Context(), "example.com")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf(`r.Lookup("example.com") failed: %v`, err)
 	}
-	if len(uncachedResult.a) == 0 {
+	if len(result.a) == 0 {
 		t.Error("Expected at least one IPv4 address")
 	}
-	if len(uncachedResult.aaaa) == 0 {
+	if len(result.aaaa) == 0 {
 		t.Error("Expected at least one IPv6 address")
 	}
 
-	// Cached lookup.
-	cachedResult, err := r.Lookup(ctx, "example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if uncachedResult.expiresAt != cachedResult.expiresAt {
-		t.Error("TTL mismatch")
+	if _, ok := r.cache.Get("example.com"); !ok {
+		t.Error(`r.cache.Get("example.com") = false, want true`)
 	}
 }
 
